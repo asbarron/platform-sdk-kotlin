@@ -12,6 +12,7 @@ concurrency:
 
 env:
   ACTIONLINT_VERSION: 1.7.12
+  ZIZMOR_VERSION: 1.34.0
 
 jobs:
   actionlint:
@@ -30,8 +31,15 @@ jobs:
           curl -sSfL "https://raw.githubusercontent.com/rhysd/actionlint/v${ACTIONLINT_VERSION}/scripts/download-actionlint.bash" \
             | bash -s -- "${ACTIONLINT_VERSION}"
 
+      # The matcher turns each finding into an annotation on its line.
+      - name: Register the actionlint problem matcher
+        run: |
+          curl -sSfL -o "${RUNNER_TEMP}/actionlint-matcher.json" \
+            "https://raw.githubusercontent.com/rhysd/actionlint/v${ACTIONLINT_VERSION}/.github/actionlint-matcher.json"
+          echo "::add-matcher::${RUNNER_TEMP}/actionlint-matcher.json"
+
       - name: Run actionlint
-        run: ./actionlint -color
+        run: ./actionlint
 
   zizmor:
     name: zizmor
@@ -46,7 +54,9 @@ jobs:
 
       - uses: zizmorcore/zizmor-action@1e39f8d373aa54ec2f761ee0c382a90848d21b38 # v0.10.0
         with:
+          version: ${{ env.ZIZMOR_VERSION }}
           advanced-security: false
+          annotations: true
 
   shellcheck:
     name: shellcheck
@@ -59,5 +69,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # shellcheck has no annotation output of its own, so its gcc format is
+      # rewritten into workflow commands. `note` is GitHub's `notice`.
       - name: Run shellcheck
-        run: git ls-files -z '*.sh' | xargs -0 shellcheck
+        shell: bash
+        run: |
+          set -o pipefail
+          git ls-files -z '*.sh' | xargs -0 shellcheck --format=gcc \
+            | sed -E \
+              -e 's/^([^:]+):([0-9]+):([0-9]+): note: (.*)$/::notice file=\1,line=\2,col=\3::\4/' \
+              -e 's/^([^:]+):([0-9]+):([0-9]+): (warning|error): (.*)$/::\4 file=\1,line=\2,col=\3::\5/'
